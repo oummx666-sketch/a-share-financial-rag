@@ -25,6 +25,7 @@ import os
 import re
 import sys
 import time
+from collections import Counter
 
 from llm import chat
 from step6_search import search
@@ -83,7 +84,12 @@ def ask_rag(question, mode="hybrid", top_k=5):
 
 
 def judge_answer(question, gold, pred, qtype):
-    """带理由的结构化裁判，返回 (verdict, reason)。"""
+    """带理由和错误类型的三字段裁判，返回 (verdict, error_type, reason)。
+
+    为什么必须带 error_type：
+      只有「对/错」时，50 题里错了 8 题，你只知道错了 8 道，不知道是
+      检索没召回、还是模型算错、还是编了数字。这三种的修法完全不同。
+    """
     is_refusal_task = qtype in ("no_answer", "boundary")
     if is_refusal_task:
         rule = (
@@ -92,7 +98,7 @@ def judge_answer(question, gold, pred, qtype):
         )
     else:
         rule = (
-            "这是一道【事实/计算/对比题】。正确表现是：核心结论和关键数字与标准答案一致"
+            "这是一道【事实/计算/对比/聚合题】。正确表现是：核心结论和关键数字与标准答案一致"
             "（允许合理四舍五入、单位换算如元/亿元）。如果模型回答'没有相关信息'，一律判'错'！"
         )
 
@@ -103,20 +109,31 @@ def judge_answer(question, gold, pred, qtype):
 【模型回答】{pred}
 【判分规则】{rule}
 
+【error_type 取值说明】
+- 判"对"时必须填 "无"
+- 判"错"时四选一：
+  · "检索未命中"：回答「没有相关信息」，或引用的片段与问题无关
+  · "数字算错"：数字本身在资料里，但加减乘除或单位换算错
+  · "幻觉编造"：给出了资料里根本不存在的数字或事实
+  · "语义误引"：数字是原文的，但理解错（如把往年分红当成本期分红方案）
+
 请严格输出一行合法 JSON，不要输出其他任何多余文字：
-{{"verdict": "对" 或 "错", "reason": "不超过30字的简短判分理由"}}
+{{"verdict": "对" 或 "错", "error_type": "无" 或 "检索未命中" 或 "数字算错" 或 "幻觉编造" 或 "语义误引", "reason": "不超过30字的简短理由"}}
 """
-    raw = chat([{"role": "user", "content": prompt}], temperature=0.0, max_tokens=120)
+    raw = chat([{"role": "user", "content": prompt}], temperature=0.0, max_tokens=160)
     m = re.search(r"\{.*\}", raw, re.S)
     if m:
         try:
             obj = json.loads(m.group(0))
             v = "对" if "对" in str(obj.get("verdict", "")) else "错"
-            return v, str(obj.get("reason", ""))
+            et = str(obj.get("error_type", "")).strip() or ("无" if v == "对" else "未标注")
+            if v == "对":
+                et = "无"
+            return v, et, str(obj.get("reason", ""))
         except Exception:
             pass
     v = "对" if "对" in raw else "错"
-    return v, raw.strip()[:40]
+    return v, ("无" if v == "对" else "未标注"), raw.strip()[:40]
 
 
 def run_mode(dataset, mode):
@@ -135,17 +152,17 @@ def run_mode(dataset, mode):
             hit, rr = calc_retrieval_metrics(
                 results, item.get("gold_company"), item.get("gold_pages")
             )
-            verdict, reason = judge_answer(q, item["answer"], pred, qtype)
+            verdict, error_type, reason = judge_answer(q, item["answer"], pred, qtype)
         except Exception as e:
             pred, results, hit, rr = f"运行异常: {e}", [], 0.0, 0.0
-            verdict, reason = "错", f"异常: {type(e).__name__}"
+            verdict, error_type, reason = "错", "运行异常", f"{type(e).__name__}"
 
         if hit is not None:
             hits.append(hit)
             mrrs.append(rr)
 
         top_pages = [f"{r['company']}P{r['page']}" for r in results[:3]]
-        print(f"    检索Top3: {top_pages} | 命中:{hit} | 判定:{verdict} ({reason})")
+        print(f"    检索Top3: {top_pages} | 命中:{hit} | 判定:{verdict}（{error_type}）{reason}")
 
         records.append({
             **item,
@@ -155,11 +172,12 @@ def run_mode(dataset, mode):
             "retrieved_top3": top_pages,
             "pred": pred,
             "verdict": verdict,
+            "error_type": error_type,
             "reason": reason,
         })
 
     # 汇总指标
-    fact_types = ("fact", "compare", "multi_hop", "text")
+    fact_types = ("fact", "compare", "multi_hop", "text", "aggregate")
     refusal_types = ("no_answer", "boundary")
 
     def calc_acc(rows):
@@ -174,6 +192,8 @@ def run_mode(dataset, mode):
         "fact_acc": calc_acc([r for r in records if r["type"] in fact_types]),
         "refusal_acc": calc_acc([r for r in records if r["type"] in refusal_types]),
         "overall_acc": calc_acc(records),
+        # 错题归因：只有拆出「哪一类错」，才知道下一步该修检索还是修生成
+        "error_breakdown": dict(Counter(r["error_type"] for r in records if r["verdict"] == "错")),
         "records": records,
     }
     return summary
@@ -188,6 +208,11 @@ def print_markdown_table(summaries):
             f"| `{s['mode']}` | {s['hit_at_5']}% | {s['mrr_at_5']:.3f} | "
             f"{s['fact_acc']}% | {s['refusal_acc']}% | **{s['overall_acc']}%** | {s['elapsed_sec']} |"
         )
+    print("\n### 错题归因（mode → error_type → 题数）\n")
+    for s in summaries:
+        eb = s.get("error_breakdown") or {}
+        detail = "、".join(f"{k} {v}题" for k, v in sorted(eb.items(), key=lambda x: -x[1])) or "无错题"
+        print(f"- `{s['mode']}`：{detail}")
 
 
 def main():

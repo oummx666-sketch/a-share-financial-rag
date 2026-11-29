@@ -14,6 +14,7 @@ config.py —— 全局配置与轻量级实体/报告期识别
 """
 import os
 import re
+import sys
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 CHUNKS_FILE = os.path.join(BASE_DIR, "chunks.json")
@@ -106,6 +107,9 @@ def detect_period(question):
 
 
 if __name__ == "__main__":
+    # Windows 终端默认 GBK，不加这行自检的中文全是乱码（看着像坏了，其实 7/7 全过）
+    sys.stdout.reconfigure(encoding="utf-8")
+
     # 自检：简称/代码/报告期识别
     sys_tests = [
         ("茅台第三季度营业收入是多少", ["600519"], "2026Q3"),
