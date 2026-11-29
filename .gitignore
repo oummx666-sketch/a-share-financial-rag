@@ -1,0 +1,34 @@
+# ===== 密钥（绝对不能进仓库）=====
+.env
+
+# ===== 数据与缓存 =====
+# data/ 共 146MB（20 份三季报 + 20 份年报的 PDF/TXT），可用
+#   python step2_fetch.py / python step8_fetch_annual.py
+# 重新拉取，不进版本库
+data/
+stocks_cache.json
+
+# ===== Python =====
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.venv/
+venv/
+
+# ===== 运行日志与临时备份 =====
+_*.log
+*.bak
+.streamlit/
+
+# ===== 评测运行产物（可由 eval_v2.py / run_ablation.py 重跑生成）=====
+# 注意：eval_dataset.json 是手工核对过的真值集，必须进仓库
+eval_report.json
+eval_v2_report.json
+eval_result.json
+eval_hard_result.json
+
+# ===== 上传公开 GitHub 前的额外红线（本地存档不受影响）=====
+# chunks.json 虽只有 850KB，但内含财报原文片段；vectors.npy 3MB 为派生产物。
+# 公开仓库时应临时加入下面两行，只发代码不发语料：
+# chunks.json
+# vectors.npy

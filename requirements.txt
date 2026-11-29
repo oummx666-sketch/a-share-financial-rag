@@ -1,0 +1,16 @@
+# 公司信息 RAG 系统 —— 运行依赖
+# 实测环境：Windows + Python（D:\python\python.exe），2026-11-29 核对版本
+# 安装：pip install -r requirements.txt
+
+numpy==2.5.4
+requests==2.34.2
+pymupdf==2.0
+pandas==3.0.6
+akshare==1.20.65
+streamlit==1.67.0
+
+# 说明：
+# - 向量化 / 重排走硅基流动 API（BAAI/bge-m3、BAAI/bge-reranker-v2-m3），
+#   不需要本地装 torch / sentence-transformers。
+# - jieba、rank_bm25 当前未安装；step6_search.py 的关键词打分在无 jieba 时
+#   自动退化为「去停用词 + 2~4 字 n-gram 命中率」，不需要额外依赖。
