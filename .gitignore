@@ -27,6 +27,12 @@ eval_v2_report.json
 eval_result.json
 eval_hard_result.json
 
+# ===== 可重建的派生库（build_db.py 一条命令重建）=====
+# financial.db 由 _gold_merged.json + data/ 生成，_shareholders_cache.json 是
+# 读 PDF 抽股东表的中间缓存（6 分钟），两者都不该进版本库。
+financial.db
+_shareholders_cache.json
+
 # ===== 上传公开 GitHub 前的额外红线（本地存档不受影响）=====
 # chunks.json 虽只有 850KB，但内含财报原文片段；vectors.npy 3MB 为派生产物。
 # 公开仓库时应临时加入下面两行，只发代码不发语料：

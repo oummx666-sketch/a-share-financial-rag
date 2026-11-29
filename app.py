@@ -20,17 +20,17 @@ import streamlit as st
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from config import COMPANY_NAMES  # 公司清单统一在 config.py，红线 1
-from llm import chat  # noqa: E402
-from step6_search import detect_companies, search  # noqa: E402
+from step6_search import detect_companies  # noqa: E402
 import report as rpt  # noqa: E402
+import router  # noqa: E402
 
 st.set_page_config(page_title="公司信息助手", page_icon="📊", layout="wide")
 
 EXAMPLES = [
+    "这20家公司里2026年前三季度营业收入最高的前3家分别是谁？",
     "贵州茅台2026年前三季度营业收入是多少？",
     "五粮液和泸州老窖哪个营收更高？",
-    "比亚迪第三季度营收同比增长多少？",
-    "宁德时代2027年产能规划是多少？",
+    "这20家公司里归母净利润为亏损的有哪几家？",
 ]
 
 
@@ -46,6 +46,7 @@ with st.sidebar:
     st.caption("· 2026 年三季报（财务/股东/事项）")
     st.caption("· 2025 年年度报告（业务/风险）")
     st.caption("切块 + BGE-M3 1024 维向量 · 混合检索")
+    st.caption("聚合/排序题 → SQLite；文本题 → 向量检索")
 
     st.divider()
     st.header("💡 试试这些问题")
@@ -81,48 +82,44 @@ with tab_qa:
     if run and question.strip():
         start = time.time()
 
-        with st.spinner("检索中…"):
-            results = search(question)
-
-        with st.spinner("生成中…"):
-            context = "\n".join(
-                f"[片段{i}] {r['company']} {r.get('period', '')} 第{r['page']}页\n{r['text']}\n"
-                for i, r in enumerate(results, 1)
-            )
-            prompt = f"""你是严谨的财务分析助手。只根据下面片段回答，不能用自己的知识补充。
-每个结论后用 [片段N] 标来源。找不到答案就回答"检索到的资料中没有相关信息"，不要编。
-
-【片段】
-{context}
-
-【问题】
-{question}
-
-请按这个格式回答：
-答案：……
-依据：……（引用原文数字 + [片段N]）
-"""
-            answer = chat([{"role": "user", "content": prompt}], temperature=0.1)
+        with st.spinner("判断该查表还是查文档…"):
+            result = router.ask(question, verbose=False)
 
         elapsed = time.time() - start
-        companies = detect_companies(question)
+        route = result["route"]
 
+        # 路径可见：这类项目最容易被问「你怎么知道该用 SQL」，界面上直接显示判断依据
+        if route == router.SQL_QUERY:
+            st.success(f"路径：**{router.LABEL[route]}** · 判断依据：{result['reason']}")
+        else:
+            st.info(f"路径：**{router.LABEL[route]}** · 判断依据：{result['reason']}")
+
+        companies = detect_companies(question)
         if companies:
             tags = " ".join(f"`{COMPANY_NAMES[c]}`" for c in companies)
             st.markdown(f"**识别到：** {tags}")
 
         st.markdown("### 答案")
-        st.markdown(answer)
-        st.caption(f"耗时 {elapsed:.1f} 秒 · 检索 {len(results)} 个片段")
+        st.markdown(result["answer"])
 
-        st.markdown("### 检索依据")
-        for i, r in enumerate(results, 1):
-            with st.expander(
-                f"[片段{i}] {r['company']} {r.get('period', '')} · 第{r['page']}页 · "
-                f"相似度 {r['final']:.3f}"
-            ):
-                st.caption(f"向量分 {r['vector']:.3f} · 关键词分 {r['keyword']:.2f}")
-                st.text(r["text"][:800])
+        if route == router.SQL_QUERY:
+            st.caption(f"耗时 {elapsed:.1f} 秒 · 返回 {len(result['rows'])} 行 · 数字由 SQL 直接从库中取")
+            with st.expander(f"查看生成的 SQL 与结果（{len(result['rows'])} 行）"):
+                st.code(result["sql"], language="sql")
+                if result["rows"]:
+                    st.dataframe(
+                        [dict(zip(result["columns"], r)) for r in result["rows"]],
+                        use_container_width=True,
+                    )
+        else:
+            st.caption(f"耗时 {elapsed:.1f} 秒 · 检索 {len(result['sources'])} 个片段")
+            st.markdown("### 检索依据")
+            for s in result["sources"]:
+                with st.expander(
+                    f"[片段{s['i']}] {s['company']} {s['period']} · 第{s['page']}页 · "
+                    f"相似度 {s['final']:.3f}"
+                ):
+                    st.text(s["text"][:800])
 
     elif run:
         st.warning("请先输入问题。")
