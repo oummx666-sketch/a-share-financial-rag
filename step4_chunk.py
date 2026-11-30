@@ -1,94 +1,71 @@
 # -*- coding: utf-8 -*-
-"""
-step4_chunk.py —— 把长文本切成小块（chunk）
+r"""step4_chunk.py — P4-A 表格保真切块。
 
-为什么切？
-    - 模型上下文有限，整份报告塞不进去
-    - 塞进去也是浪费：问一个数字，没必要让它读 3 万字
-    - 切得越准，检索越准
+正文仍按页、约 600 字、100 字重叠切分；表格以 Markdown 整表入库，
+长表只按整行拆分，并在每个子块重复公司/报告期/页码/表名/单位和表头。
+表格 bbox 内的正文碎片已在 table_extract.py 中剔除，避免双重入库。
 
-怎么切？（本脚本的策略，也是面试要讲清的重点）
-    1. 先按页切——页是天然边界，而且保留了出处
-    2. 页内按段落累积，到 600 字左右切一刀
-    3. 相邻块重叠 100 字——防止一句话被切断，前后文丢一半
+兼容契约：保留下游使用的 id/code/date/period/page/text 字段；
+新增 chunk_type/table_name/unit/inherited_header 等可选字段。
+本阶段只处理 data/*.pdf 与同名 TXT，不扫描 data/annual/。
 
-输出：chunks.json，每块带公司、日期、页码，方便后面标出处。
-
-用法：
-    D:\\python\\python.exe step4_chunk.py                 # 只切三季报（默认，762 块）
-    D:\\python\\python.exe step4_chunk.py --include-annual # 三季报 + 年报一起切
-
-为什么要这个开关：年报 558 万字，全量切会到 1.5 万块，检索噪声和 embedding
-成本都会上去。按路线图，年报走「精选章节入库」（P2），P0 阶段先只切三季报。
+用法：D:\python\python.exe step4_chunk.py
 """
 import glob
 import json
 import os
 import re
 import sys
+from collections import Counter
 
-from step2_fetch import DATA_DIR
+from config import COMPANY_NAMES
+from step2_fetch import DATA_DIR  # 保留原项目的数据目录入口
+from table_extract import extract_pdf_pages_with_tables
 
 sys.stdout.reconfigure(encoding="utf-8")
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 OUT_FILE = os.path.join(BASE_DIR, "chunks.json")
-
-CHUNK_SIZE = 600   # 每块目标字数
-OVERLAP = 100      # 相邻块重叠字数
-
-# 两套语料，各带一个 period 标签：
-#   data/*.txt          三季报，报告期 2026Q3 —— 只有 12 页，有财务数据/股东/重要事项
-#   data/annual/*.txt   年报，  报告期 2025A  —— 一百多页，有管理层讨论、主营业务、风险
-#
-# 为什么必须打这个标签：问「2026 年营收」时，如果把 2025 年报的块也混进来，
-# 数字就是去年的，答案直接错。检索时按 period 过滤就能挡住。
-SOURCES = [
-    (os.path.join(BASE_DIR, "data"), "2026Q3"),
-    (os.path.join(BASE_DIR, "data", "annual"), "2025A"),
-]
+CHUNK_SIZE = 600
+OVERLAP = 100
 
 
 def split_text(text, size=CHUNK_SIZE, overlap=OVERLAP):
-    """按段落累积切块，块间重叠 overlap 字。"""
+    """按行累积切正文；仅在单行自身超长时硬切。"""
     paras = [p.strip() for p in text.split("\n") if p.strip()]
     chunks, buf = [], ""
-
-    for p in paras:
-        # 单段超长（比如一整张表），先硬切
-        if len(p) > size:
+    for para in paras:
+        if len(para) > size:
             if buf:
                 chunks.append(buf)
                 buf = ""
-            for i in range(0, len(p), size):
-                chunks.append(p[i:i + size])
+            for i in range(0, len(para), size):
+                chunks.append(para[i:i + size])
             continue
-
-        if len(buf) + len(p) <= size:
-            buf = (buf + "\n" + p) if buf else p
+        if len(buf) + len(para) <= size:
+            buf = (buf + "\n" + para) if buf else para
         else:
             if buf:
                 chunks.append(buf)
                 tail = buf[-overlap:] if len(buf) > overlap else buf
-                buf = tail + "\n" + p
+                buf = tail + "\n" + para
             else:
-                buf = p
-
+                buf = para
     if buf.strip():
         chunks.append(buf)
     return chunks
 
 
 def parse_pages(text):
-    """把带 '=== 第N页 ===' 标记的文本拆成 [(页号, 页内容), ...]。"""
+    """保留旧 TXT 解析作为 PDF 缺失时的可读回退。"""
     pages, cur_page, buf = [], 0, []
     for line in text.split("\n"):
-        m = re.match(r"^=== 第(\d+)页 ===$", line.strip())
-        if m:
+        match = re.match(r"^=== 第(\d+)页 ===$", line.strip())
+        if match:
             if buf:
                 pages.append((cur_page, "\n".join(buf)))
                 buf = []
-            cur_page = int(m.group(1))
+            cur_page = int(match.group(1))
         else:
             buf.append(line)
     if buf:
@@ -96,59 +73,101 @@ def parse_pages(text):
     return pages
 
 
+def _append_chunk(all_chunks, code, ann_date, period, page_no, text, chunk_type, **extra):
+    text = text.strip()
+    if chunk_type == "text" and len(text) < 30:
+        return 0
+    record = {
+        "code": code,
+        "company": COMPANY_NAMES.get(code, code),
+        "date": ann_date,
+        "period": period,
+        "page": page_no,
+        "text": text,
+        "chunk_type": chunk_type,
+    }
+    record.update(extra)
+    all_chunks.append(record)
+    return 1
+
+
 def main():
-    include_annual = "--include-annual" in sys.argv
-    sources = SOURCES if include_annual else SOURCES[:1]
-    if not include_annual:
-        print("[提示] 默认只切三季报；要把年报也切进去，加 --include-annual")
+    if "--include-annual" in sys.argv:
+        raise SystemExit("P4-A 只重建三季报索引；精选年报属于后续 P4-B，本次未处理。")
+
+    txts = sorted(glob.glob(os.path.join(DATA_DIR, "*.txt")))
+    if not txts:
+        raise SystemExit(f"[!] {DATA_DIR} 里没有三季报 TXT")
 
     all_chunks = []
+    total_stats = Counter()
+    covered_companies = 0
+    print(f"===== P4-A 三季报表格保真切块 · {len(txts)} 家 =====")
 
-    for src_dir, period in sources:
-        txts = sorted(glob.glob(os.path.join(src_dir, "*.txt")))
-        if not txts:
-            print(f"[!] {src_dir} 里没有 txt，跳过")
-            continue
-        print(f"\n===== {period} · {len(txts)} 份 · {os.path.basename(src_dir)}/ =====")
+    for txt_path in txts:
+        name = os.path.splitext(os.path.basename(txt_path))[0]
+        code, ann_date = name.split("_", 1)
+        company = COMPANY_NAMES.get(code, code)
+        pdf_path = os.path.join(DATA_DIR, name + ".pdf")
+        before = len(all_chunks)
+        body_count = table_count = inherited_count = 0
 
-        for path in txts:
-            name = os.path.splitext(os.path.basename(path))[0]
-            code, ann_date = name.split("_", 1)
+        if os.path.exists(pdf_path):
+            pages, stats = extract_pdf_pages_with_tables(pdf_path, company, "2026Q3", txt_path)
+            total_stats["tables"] += stats.total_tables
+            total_stats["verified"] += stats.verified_num_cells
+            total_stats["cleared"] += stats.cleared_num_cells
+            total_stats["inherited_tables"] += stats.inherited_tables
+            covered_companies += int(stats.has_shareholder_table)
 
-            with open(path, encoding="utf-8") as f:
-                text = f.read()
-
-            pages = parse_pages(text)
-            page_chunks = 0
+            for page in pages:
+                for piece in split_text(page.clean_text):
+                    body_count += _append_chunk(
+                        all_chunks, code, ann_date, "2026Q3", page.page_num, piece, "text",
+                    )
+                for table in page.tables:
+                    for sub_index, piece in enumerate(table.to_markdown_chunks()):
+                        table_count += _append_chunk(
+                            all_chunks, code, ann_date, "2026Q3", page.page_num, piece, "table",
+                            table_name=table.table_name, unit=table.unit,
+                            inherited_header=table.inherited_header,
+                            table_index=table.table_index, table_sub_index=sub_index,
+                        )
+                    inherited_count += int(table.inherited_header)
+        else:
+            # 数据缺失时保留可读性回退，并在报告中单列；当前 20 家 PDF 均存在。
+            with open(txt_path, encoding="utf-8") as file:
+                pages = parse_pages(file.read())
+            print(f"  [!] {name}: PDF 缺失，退回旧正文切块")
             for page_no, page_text in pages:
                 for piece in split_text(page_text):
-                    if len(piece.strip()) < 30:   # 太碎的直接丢（页码、页眉）
-                        continue
-                    all_chunks.append({
-                        "code": code,
-                        "date": ann_date,
-                        "period": period,
-                        "page": page_no,
-                        "text": piece.strip(),
-                    })
-                    page_chunks += 1
-            print(f"  {name}: {len(pages)} 页 -> {page_chunks} 块")
+                    body_count += _append_chunk(
+                        all_chunks, code, ann_date, "2026Q3", page_no, piece, "text",
+                    )
 
-    # 加全局 id
-    for i, c in enumerate(all_chunks):
-        c["id"] = i
+        print(
+            f"  {name}: {len(pages)} 页 -> 正文 {body_count} 块 + 表格 {table_count} 块 "
+            f"= {len(all_chunks) - before} 块；续表 {inherited_count} 张"
+        )
 
-    with open(OUT_FILE, "w", encoding="utf-8") as f:
-        json.dump(all_chunks, f, ensure_ascii=False, indent=1)
+    for index, chunk in enumerate(all_chunks):
+        chunk["id"] = index
 
-    sizes = [len(c["text"]) for c in all_chunks]
+    with open(OUT_FILE, "w", encoding="utf-8") as file:
+        json.dump(all_chunks, file, ensure_ascii=False, indent=1)
+
+    sizes = [len(chunk["text"]) for chunk in all_chunks]
+    kinds = Counter(chunk["chunk_type"] for chunk in all_chunks)
+    periods = Counter(chunk["period"] for chunk in all_chunks)
     print(f"\n总计 {len(all_chunks)} 块 -> chunks.json")
-
-    from collections import Counter
-    per = Counter(c["period"] for c in all_chunks)
-    print("按报告期：" + " / ".join(f"{k} {v} 块" for k, v in sorted(per.items())))
-
-    print(f"块大小：最小 {min(sizes)} / 平均 {sum(sizes)//len(sizes)} / 最大 {max(sizes)} 字")
+    print("按类型：" + " / ".join(f"{key} {value} 块" for key, value in sorted(kinds.items())))
+    print("按报告期：" + " / ".join(f"{key} {value} 块" for key, value in sorted(periods.items())))
+    print(f"块大小：最小 {min(sizes)} / 平均 {sum(sizes) // len(sizes)} / 最大 {max(sizes)} 字")
+    print(
+        f"表格诊断：{total_stats['tables']} 张；跨页继承 {total_stats['inherited_tables']} 张；"
+        f"数字核对 {total_stats['verified']} 格；留空 {total_stats['cleared']} 格；"
+        f"股东表覆盖 {covered_companies}/{len(txts)} 家"
+    )
 
 
 if __name__ == "__main__":
