@@ -20,6 +20,12 @@ _*.log
 *.bak
 .streamlit/
 
+# ===== 阶段备份与诊断输出（可重建，不进版本库）=====
+_p3_*
+_p4a_*
+_p4b_*
+_ablation_partial.json
+
 # ===== 评测运行产物（可由 eval_v2.py / run_ablation.py 重跑生成）=====
 # 注意：eval_dataset.json 是手工核对过的真值集，必须进仓库
 eval_report.json

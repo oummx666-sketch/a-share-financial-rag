@@ -107,7 +107,7 @@ def route_query(question):
     """返回 {'route': SQL_QUERY|RAG_QA, 'reason': str}。
 
     顺序很重要：先排掉文本型，再看报告期，最后才认聚合词。
-    「2025 年年报里营收最高的是谁」这种问题有聚合词，但库里只有 2026Q3 数据，
+    「2025 年年报里营收最高的是谁」这种问题有聚合词，但 SQLite 只有 2026Q3 财务指标，
     必须走 RAG，否则会拿错报告期的数字硬答。
     """
     q = question.strip()
@@ -117,7 +117,7 @@ def route_query(question):
         return {"route": RAG_QA, "reason": f"文本型关键词：{hit_text[0]}"}
 
     if detect_period(q) == "2025A":
-        return {"route": RAG_QA, "reason": "问的是 2025 年报，库里只有 2026 三季报"}
+        return {"route": RAG_QA, "reason": "2025 年报走文本检索；SQLite 仅含 2026Q3 财务指标"}
 
     hit_sql = [(label, m.group(0)) for pat, label in SQL_PATTERNS
                for m in [re.search(pat, q)] if m]

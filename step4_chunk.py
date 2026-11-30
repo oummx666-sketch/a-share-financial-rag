@@ -1,15 +1,19 @@
 # -*- coding: utf-8 -*-
-r"""step4_chunk.py — P4-A 表格保真切块。
+r"""step4_chunk.py — P4-A 表格保真切块 + P4-B 精选年报章节。
 
-正文仍按页、约 600 字、100 字重叠切分；表格以 Markdown 整表入库，
+三季报正文仍按页、约 600 字、100 字重叠切分；表格以 Markdown 整表入库，
 长表只按整行拆分，并在每个子块重复公司/报告期/页码/表名/单位和表头。
 表格 bbox 内的正文碎片已在 table_extract.py 中剔除，避免双重入库。
 
-兼容契约：保留下游使用的 id/code/date/period/page/text 字段；
-新增 chunk_type/table_name/unit/inherited_header 等可选字段。
-本阶段只处理 data/*.pdf 与同名 TXT，不扫描 data/annual/。
+P4-B 通过 --include-annual 追加 business/risk/events 三类 2025A 章节；
+三季报块保持原有顺序和 ID，年报块从 761 之后追加。
 
-用法：D:\python\python.exe step4_chunk.py
+兼容契约：保留下游使用的 id/code/date/period/page/text 字段；
+新增 chunk_type/table_name/unit/inherited_header/section 等可选字段。
+
+用法：
+  D:\python\python.exe step4_chunk.py                  # 仅 P4-A 三季报
+  D:\python\python.exe step4_chunk.py --include-annual # P4-B 三季报 + 精选年报
 """
 import glob
 import json
@@ -21,6 +25,7 @@ from collections import Counter
 from config import COMPANY_NAMES
 from step2_fetch import DATA_DIR  # 保留原项目的数据目录入口
 from table_extract import extract_pdf_pages_with_tables
+from annual_extract import CATEGORIES, CATEGORY_TITLES, extract_sections
 
 sys.stdout.reconfigure(encoding="utf-8")
 
@@ -92,8 +97,7 @@ def _append_chunk(all_chunks, code, ann_date, period, page_no, text, chunk_type,
 
 
 def main():
-    if "--include-annual" in sys.argv:
-        raise SystemExit("P4-A 只重建三季报索引；精选年报属于后续 P4-B，本次未处理。")
+    include_annual = "--include-annual" in sys.argv
 
     txts = sorted(glob.glob(os.path.join(DATA_DIR, "*.txt")))
     if not txts:
@@ -150,6 +154,42 @@ def main():
             f"= {len(all_chunks) - before} 块；续表 {inherited_count} 张"
         )
 
+    annual_coverage = {category: 0 for category in CATEGORIES}
+    if include_annual:
+        annual_dir = os.path.join(DATA_DIR, "annual")
+        annual_txts = sorted(glob.glob(os.path.join(annual_dir, "*.txt")))
+        print(f"\n===== P4-B 精选 2025 年报章节 · {len(annual_txts)} 家 =====")
+        for txt_path in annual_txts:
+            name = os.path.splitext(os.path.basename(txt_path))[0]
+            code, ann_date = name.split("_", 1)
+            company = COMPANY_NAMES.get(code, code)
+            sections = extract_sections(txt_path)
+            before = len(all_chunks)
+            counts = Counter()
+
+            for category in CATEGORIES:
+                parts = sections[category]
+                annual_coverage[category] += bool(parts)
+                for part in parts:
+                    body = part.text
+                    if part.truncated:
+                        body += "\n[注：本节按篇幅上限节选，未覆盖完整章节]"
+                    for piece in split_text(body):
+                        prefix = (
+                            f"[公司：{company} | 报告期：2025A | 第{part.page}页 | "
+                            f"章节：{CATEGORY_TITLES[category]} | 原标题：{part.title}]"
+                        )
+                        counts[category] += _append_chunk(
+                            all_chunks, code, ann_date, "2025A", part.page,
+                            prefix + "\n" + piece, "annual_section",
+                            section=category, section_title=part.title,
+                            source="data/annual/" + os.path.basename(txt_path),
+                        )
+            print(
+                f"  {name}: business {counts['business']} + risk {counts['risk']} "
+                f"+ events {counts['events']} = {len(all_chunks) - before} 块"
+            )
+
     for index, chunk in enumerate(all_chunks):
         chunk["id"] = index
 
@@ -168,6 +208,13 @@ def main():
         f"数字核对 {total_stats['verified']} 格；留空 {total_stats['cleared']} 格；"
         f"股东表覆盖 {covered_companies}/{len(txts)} 家"
     )
+    if include_annual:
+        print(
+            "年报章节覆盖：" + " / ".join(
+                f"{category} {annual_coverage[category]}/{len(annual_txts)}"
+                for category in CATEGORIES
+            )
+        )
 
 
 if __name__ == "__main__":

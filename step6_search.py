@@ -200,6 +200,11 @@ def search(question, top_k=5, per_company=3, mode="hybrid", verbose=True):
 
     codes = detect_companies(question)
     target_period = detect_period(question)
+    # 没识别出报告期时按主库 2026Q3 检索。年报块只在问题明确指向年报/2025/风险/
+    # 重要事项等关键词时启用；否则“东方财富营业总收入口径”这类无年份的三季报问题
+    # 会被年报块挤出 Top5（P4-B 实测 #31 回归）。
+    if target_period is None:
+        target_period = "2026Q3"
     clean_q = clean_question_for_kw(question)
 
     # 判断当前 chunks.json 里有哪些 period（兼容旧版未打 period 标签的文件）

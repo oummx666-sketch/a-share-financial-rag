@@ -28,6 +28,7 @@ import eval_v2
 BASE = os.path.dirname(os.path.abspath(__file__))
 MD_FILE = os.path.join(BASE, "ablation_result.md")
 JSON_FILE = os.path.join(BASE, "ablation_result.json")
+CHECKPOINT = os.path.join(BASE, "_ablation_partial.json")
 LOG_FILE = os.path.join(BASE, "_ablation_run.log")
 
 MODES = ["vector", "hybrid", "hybrid_rerank"]
@@ -39,26 +40,34 @@ MODE_LABEL = {
 
 # 人工复核结论（逐题读过模型原文后写的，不是机器判的）
 MANUAL_REVIEW = {
-    12: "三种配置全失败。不是融合算法问题：「归属于上市公司股东的净利润」标签在 P1 上半、"
-        "数字被 600 字硬切到下一块，模型只看到扣非 -55.33 亿或单季 -10.29 亿。根因是切块。",
-    26: "rerank 模式下把 P3/P5 排上来，挤掉了含 54.50% 的 P4；模型被 0.41% 这个相邻数字误导。",
-    29: "工行三季报是繁体港交所公告（中央匯金投資有限責任公司），简体关键词匹配不上，"
-        "模型只找到优先股股东。真实数据脏点。",
-    31: "东财「营业总收入不含证券业务投资收益」那句注没进 Top5，模型据实回答未找到。",
-    34: "模型明确说「片段里这行只有标题、金额被截断」——同样是 600 字硬切拆散表格。",
-    50: "模型答「没有扭亏为盈」并引用原文真实数字，方向正确，只是没给全 -47.13 亿；"
-        "裁判按「必须给出标准答案数值」判错。说明 LLM-as-judge 必须人工抽检。",
+    20: "仅 vector 失败：Top3 是招行 P5/P7/P6，缺单季数据，模型拒答；hybrid 与 rerank 均通过。"
+        "与 P4-A 同题表现一致，属纯向量排序问题，不是新增年报语料导致。",
+    29: "工商银行三季报是繁体港交所公告（中央匯金投資有限責任公司），简体关键词匹配不上，"
+        "vector 只找到优先股信息；hybrid 与 rerank 能正确回答。真实数据脏点。",
+    31: "东方财富「营业总收入不含证券业务投资收益」的注释未进 vector Top5，模型据实拒答；"
+        "hybrid 与 rerank 能引用原文给出“不包含”。检索命中不等于生成端一定用上证据。",
 }
-MISJUDGED = {50}  # 人工复核后确认是裁判错、不是模型错的题号
+MISJUDGED = set()
+
+
+def corpus_stats():
+    """从 chunks.json 读语料规模，避免报告里写死旧数字。"""
+    with open(os.path.join(BASE, "chunks.json"), encoding="utf-8") as file:
+        chunks = json.load(file)
+    q3 = sum(1 for chunk in chunks if chunk.get("period") == "2026Q3")
+    annual = sum(1 for chunk in chunks if chunk.get("period") == "2025A")
+    return len(chunks), q3, annual
 
 
 def build_markdown(dataset_size, summaries):
     today = time.strftime("%Y-%m-%d")
+    total, q3, annual = corpus_stats()
     lines = []
     lines.append("# 检索配置消融实验结果")
     lines.append("")
     lines.append(f"> 生成日期：{today}　|　题量：{dataset_size} 道（多跳/事实/文本/拒答，不含跨公司聚合）")
-    lines.append("> 语料：20 家 A 股公司 2026 年三季报，762 个文本块，BGE-M3 向量")
+    lines.append(f"> 语料：20 家 A 股公司 2026 年三季报 {q3} 块 + 2025 年报精选章节 {annual} 块，"
+                 f"共 {total} 块，BGE-M3 向量")
     lines.append("> 裁判：DeepSeek，三字段结构化输出（verdict / error_type / reason）")
     lines.append("")
     lines.append("## 一、总体对比")
@@ -143,17 +152,16 @@ def build_markdown(dataset_size, summaries):
     lines.append("")
     lines.append("**复核后的关键发现**：")
     lines.append("")
-    lines.append(f"- {len(real_bad)} 道真实失败里，**#12 和 #34 的根因都是 600 字硬切把表格切散**——"
-                 "标签在一块的末尾、数字在下一块开头，模型看到标签看不到数字。"
-                 "说明当前瓶颈不是融合算法，而是**切块粒度**（指向 Phase 4 的表格保真解析）。")
-    lines.append("- #29 是繁体公告的数据脏点（工行），#31 是口径注释没进 Top5。")
-    lines.append(f"- #50 是**裁判误判**：模型结论正确、引用的数字也真实，裁判却按「必须给出精确值」判错。"
-                 f"扣除这道后，真实准确率：vector "
-                 f"{round((v['overall_acc'] * v['total'] / 100 + (1 if 50 in [x['id'] for x in v['records'] if x['verdict'] == '错'] else 0)) / v['total'] * 100, 1)}% / "
-                 f"hybrid "
-                 f"{round((h['overall_acc'] * h['total'] / 100 + (1 if 50 in [x['id'] for x in h['records'] if x['verdict'] == '错'] else 0)) / h['total'] * 100, 1)}% / "
-                 f"rerank "
-                 f"{round((r['overall_acc'] * r['total'] / 100 + (1 if 50 in [x['id'] for x in r['records'] if x['verdict'] == '错'] else 0)) / r['total'] * 100, 1)}%。")
+    lines.append(
+        f"- 机器判错 {len(wrong_ids)} 道（去重）：裁判误判 {len(MISJUDGED)} 道，"
+        f"真实失败 {len(real_bad)} 道"
+        + (f"（{'、'.join(f'#{i}' for i in real_bad)}）" if real_bad else "")
+        + "。"
+    )
+    if MANUAL_REVIEW:
+        lines.append("- 逐题归因见上表；三种配置的失败面都集中在纯向量排序，hybrid 与 rerank 未受影响。")
+    else:
+        lines.append("- 本轮自动报告未附人工复核结论；逐题归因见 `p4b_experiment_report.md`。")
     lines.append("")
     lines.append("> 上表仍保留机器原始判定（不做人工美化），人工复核结论单独列出，"
                  "面试被追问时能讲清「哪些是系统的错、哪些是裁判的错」。")
@@ -191,15 +199,36 @@ def main():
         print("[*] 三组配置：", " / ".join(MODES))
 
         summaries = []
-        for m in MODES:
+        if os.path.exists(CHECKPOINT):
+            try:
+                partial = json.load(open(CHECKPOINT, encoding="utf-8"))
+                done = partial.get("summaries", [])
+                if (partial.get("dataset_size") == dataset_size
+                        and [s["mode"] for s in done] == MODES[:len(done)]):
+                    summaries = done
+                    print(f"[*] 断点续跑：已完成 {' / '.join(s['mode'] for s in summaries)}，"
+                          f"从下一个模式继续")
+                else:
+                    print("[!] 断点文件与当前题量/模式顺序不匹配，忽略并从头上跑")
+            except Exception as exc:
+                print(f"[!] 断点文件不可用（{exc}），从头跑")
+
+        for m in MODES[len(summaries):]:
             t0 = time.time()
             s = eval_v2.run_mode(dataset, m)
             s["wall_sec"] = round(time.time() - t0, 1)
             summaries.append(s)
+            # 每跑完一个模式立刻落盘：额度中断后不必从头再跑
+            with open(CHECKPOINT, "w", encoding="utf-8") as f:
+                json.dump({"dataset_size": dataset_size, "summaries": summaries}, f,
+                          ensure_ascii=False, indent=1)
+            print(f"[*] 断点已写入 {os.path.basename(CHECKPOINT)}")
 
         with open(JSON_FILE, "w", encoding="utf-8") as f:
             json.dump({"dataset_size": dataset_size, "summaries": summaries}, f,
                       ensure_ascii=False, indent=1)
+        if os.path.exists(CHECKPOINT):
+            os.remove(CHECKPOINT)
 
     md = build_markdown(dataset_size, summaries)
     with open(MD_FILE, "w", encoding="utf-8") as f:
