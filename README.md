@@ -125,7 +125,7 @@
 | `hybrid`（向量 + 关键词 RRF） | 100.0% | **0.947** | 100.0% | 100.0% | **100.0%** | 507.0 |
 | `hybrid_rerank`（RRF + BGE-Reranker） | 97.0% | 0.828 | 100.0% | 100.0% | **100.0%** | 354.3 |
 
-完整报告与逐题归因见 `ablation_result.md`；P4-A → P4-B 的前后对照见 `p4b_experiment_report.md`。
+完整报告与逐题归因见 `ablation_result.md`；P4-A → P4-B 的阶段总报告见 `p4_experiment_report.md`，细节见 `p4a_experiment_report.md` / `p4b_experiment_report.md`。
 
 **① RRF 融合有效，而且这次体现在端到端。** 准确率 93.3% → 100%，MRR 0.738 → 0.947：
 纯向量在「专有名词 + 精确数字」类问题上排序不稳，关键词层把正确的页拉回前列。
