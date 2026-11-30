@@ -200,7 +200,7 @@ def run_mode(dataset, mode):
 
 
 def print_markdown_table(summaries):
-    print("\n\n### 消融实验对比结果（可直接粘贴进 README / 简历）\n")
+    print("\n\n### 消融实验对比结果（可直接粘贴进 README）\n")
     print("| 检索模式 | 检索 Hit@5 | 检索 MRR@5 | 事实/计算准确率 | 拒答/边界准确率 | 总体准确率 | 耗时(s) |")
     print("| :--- | :---: | :---: | :---: | :---: | :---: | :---: |")
     for s in summaries:

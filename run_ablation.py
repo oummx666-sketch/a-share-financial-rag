@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""run_ablation.py —— 三种检索配置的消融实验，一键出可贴进简历的对比表。
+"""run_ablation.py —— 三种检索配置的消融实验，一键出对比表。
 
 三组配置：
   1. vector        纯向量检索（BGE-M3 余弦相似度）
@@ -13,7 +13,7 @@
   D:\\python\\python.exe run_ablation.py               # 实跑三组
   D:\\python\\python.exe run_ablation.py --from-json   # 不重跑，用已有明细重生成 md
 产出：
-  ablation_result.md     可直接贴 README / 简历
+  ablation_result.md     可直接贴 README
   ablation_result.json   逐题明细，方便事后抽查判错题
 """
 import json
@@ -164,7 +164,7 @@ def build_markdown(dataset_size, summaries):
         lines.append("- 本轮自动报告未附人工复核结论；逐题归因见 `p4b_experiment_report.md`。")
     lines.append("")
     lines.append("> 上表仍保留机器原始判定（不做人工美化），人工复核结论单独列出，"
-                 "面试被追问时能讲清「哪些是系统的错、哪些是裁判的错」。")
+                 "便于区分「哪些是系统的错、哪些是裁判的错」。")
     lines.append("")
     lines.append("> 注：跨公司聚合题（如「20 家谁营收最高」）不参与本实验——"
                  "那类问题需要结构化查询而非检索，见 Phase 3 的 SQLite 路由层。")
