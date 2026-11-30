@@ -58,6 +58,7 @@ p4_a_agent.md
 *-摸底报告-*.md
 p4*_experiment_report.md
 p4b_structure_notes.md
+截图/
 
 # ===== 公开仓库红线：只发代码不发语料（2026-11-30 Phase 4 启用）=====
 # chunks.json（1.86MB）内含财报原文片段；vectors.npy（5MB）为派生产物。
