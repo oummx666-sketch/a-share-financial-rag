@@ -2,10 +2,11 @@
 """
 app.py —— 公司信息助手（Streamlit 界面）
 
-两个功能页：
+三个功能页：
     1. 智能问答：RAG 混合检索 + DeepSeek 生成，答案带页码出处
     2. 六块报告：选一个公司，一键生成结构化档案
        （基本档案 / 财务概览 / 股权结构 / 业务与产品 / 风险提示 / 近期动态）
+    3. 横向对比看板：20 家公司营收/归母净利/ROE/净利率排行 + 行业分组对比（只读 financial.db）
 
 启动：
     D:\\python\\python.exe -m streamlit run app.py
@@ -23,6 +24,7 @@ from config import COMPANY_NAMES  # 公司清单统一在 config.py，红线 1
 from step6_search import detect_companies  # noqa: E402
 import report as rpt  # noqa: E402
 import router  # noqa: E402
+import compare_board  # noqa: E402
 
 st.set_page_config(page_title="公司信息助手", page_icon="📊", layout="wide")
 
@@ -63,7 +65,7 @@ with st.sidebar:
 st.title("📊 公司信息助手")
 st.caption("答案与数字只来自报告原文，标注页码；模型不参与数字计算。")
 
-tab_qa, tab_report = st.tabs(["💬 智能问答", "📋 六块结构化报告"])
+tab_qa, tab_report, tab_board = st.tabs(["💬 智能问答", "📋 六块结构化报告", "📈 横向对比看板"])
 
 # =========================== 一、智能问答 ===========================
 with tab_qa:
@@ -186,3 +188,7 @@ with tab_report:
             st.json(rep)
     else:
         st.info("选一家公司，点「生成报告」。首次生成会解析 PDF，约 2~8 秒。")
+
+# =========================== 三、横向对比看板 ===========================
+with tab_board:
+    compare_board.render_compare_board()
