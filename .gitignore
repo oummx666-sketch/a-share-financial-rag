@@ -1,5 +1,8 @@
 # ===== 密钥（绝对不能进仓库）=====
 .env
+.env.*
+# 模板文件要进仓库，否则别人不知道要配哪两个 key
+!.env.example
 
 # ===== 数据与缓存 =====
 # data/ 共 146MB（20 份三季报 + 20 份年报的 PDF/TXT），可用
@@ -8,23 +11,27 @@
 data/
 stocks_cache.json
 
-# ===== Python =====
+# ===== Python / IDE =====
 __pycache__/
-*.pyc
+*.py[cod]
+.pytest_cache/
 .ipynb_checkpoints/
 .venv/
 venv/
+.idea/
+.vscode/
 
-# ===== 运行日志与临时备份 =====
+# ===== 运行日志、临时备份与摸底产物 =====
 _*.log
 *.bak
 .streamlit/
-
-# ===== 阶段备份与诊断输出（可重建，不进版本库）=====
 _p3_*
 _p4a_*
 _p4b_*
+_p4c_*
 _ablation_partial.json
+*_cache.json
+P4-C-摸底报告-*.md
 
 # ===== 评测运行产物（可由 eval_v2.py / run_ablation.py 重跑生成）=====
 # 注意：eval_dataset.json 是手工核对过的真值集，必须进仓库
@@ -39,8 +46,13 @@ eval_hard_result.json
 financial.db
 _shareholders_cache.json
 
-# ===== 上传公开 GitHub 前的额外红线（本地存档不受影响）=====
-# chunks.json 虽只有 850KB，但内含财报原文片段；vectors.npy 3MB 为派生产物。
-# 公开仓库时应临时加入下面两行，只发代码不发语料：
-# chunks.json
-# vectors.npy
+# ===== 公开仓库红线：只发代码不发语料（2026-11-30 Phase 4 启用）=====
+# chunks.json（1.86MB）内含财报原文片段；vectors.npy（5MB）为派生产物。
+# 两者已于 2026-11-30 用 git rm --cached 解除追踪，本地文件保留；
+# 需要重建时跑：python step4_chunk.py && python step5_embed.py
+chunks.json
+vectors.npy
+
+# 注意：_gold_merged.json 必须留在版本库内。
+# build_db.py 第 34 行把它作为 GOLD 唯一数据源，忽略它会导致
+# financial.db 无法重建（README 里的"一条命令重建"会失效）。
